@@ -71,6 +71,10 @@
       chatPlaceholder: 'Message…',
       chatSend: 'Send',
       spotlightHint: 'Click a Pac-Man to spotlight them for everyone.',
+      camView: 'Camera view',
+      camViewGrid: '4-corner grid below the game',
+      camViewPopup: 'Popups over the maze',
+      camViewAria: 'Camera view options',
     },
     vi: {
       tagline: 'Chơi cùng nhau trực tuyến, tối đa 4 người bạn',
@@ -132,6 +136,10 @@
       chatPlaceholder: 'Tin nhắn…',
       chatSend: 'Gửi',
       spotlightHint: 'Nhấp vào một Pac-Man để đánh dấu cho cả phòng cùng thấy.',
+      camView: 'Chế độ xem camera',
+      camViewGrid: 'Lưới 4 góc ngay dưới màn hình',
+      camViewPopup: 'Popup nổi trên mê cung',
+      camViewAria: 'Tuỳ chọn xem camera',
     },
   };
 

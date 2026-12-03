@@ -83,6 +83,7 @@
     lastOverReason: 'over',
     camOn: false,
     lastVoice: null,
+    camView: 'grid',
     // Room policy from the host: which communication modes this room allows.
     policy: { camera: true, voice: true, chat: true, highlight: true },
     spotlightId: null,
@@ -341,6 +342,7 @@
     $('share-link').value = link;
     history.replaceState(null, '', `${basePath()}?room=${encodeURIComponent(payload.roomCode.toLowerCase())}`);
     applyPolicy();
+    relayoutCameras();
   }
 
   // ---------- Host admin controls, room chat and spotlight ----------
@@ -859,50 +861,174 @@
     syncCalls();
   });
 
+  // ---------- Camera views: a 2x2 grid of the four players below the game (default), or popups ----------
+
+  const CAMVIEW_KEY = 'g9k-pacmates-camview';
+  const MUTE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+
   function trackCall(call) {
-    const entry = { call, video: null, started: performance.now() };
+    const entry = { id: call.peer, call, stream: null, video: null, tile: null, started: performance.now() };
     calls.set(call.peer, entry);
     call.on('stream', (stream) => {
       if (calls.get(call.peer) !== entry) return;
-      if (entry.video) return;
-      const mate = state.lobbyPlayers.find((pl) => pl.id === call.peer);
-      const tile = document.createElement('div');
-      tile.className = 'vtile';
-      const video = document.createElement('video');
-      video.autoplay = true;
-      video.playsInline = true;
-      video.srcObject = stream;
-      const name = document.createElement('span');
-      name.className = 'vtile-name';
-      name.textContent = mate ? mate.name : '';
-      const mute = document.createElement('button');
-      mute.type = 'button';
-      mute.className = 'vtile-mute';
-      mute.setAttribute('aria-pressed', 'false');
-      mute.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-      const setMuted = (m) => {
-        video.muted = m;
-        mute.setAttribute('aria-pressed', String(m));
-        mute.setAttribute('aria-label', t(m ? 'unmute' : 'mute'));
-        mute.title = t(m ? 'unmute' : 'mute');
-      };
-      setMuted(false);
-      mute.addEventListener('click', () => setMuted(!video.muted));
-      tile.append(video, name, mute);
-      $('video-tiles').append(tile);
-      entry.video = video;
-      video.play().catch(() => {});
+      entry.stream = stream;
+      placeVideo(entry);
+      renderCamTags();
     });
-    const done = () => { if (calls.get(call.peer) === entry) { calls.delete(call.peer); closeCall(entry); } };
+    const done = () => { if (calls.get(call.peer) === entry) { calls.delete(entry.id); closeCall(entry); } };
     call.on('close', done);
     call.on('error', done);
   }
 
   function closeCall(entry) {
     try { entry.call.close(); } catch { /* already closed */ }
-    const tile = entry.video && entry.video.parentElement;
-    if (tile) tile.remove();
+    detachVideo(entry);
   }
+
+  // ---------- Where each stream is drawn ----------
+
+  const cellForSlot = (n) => document.querySelector(`#cam-grid .cam-cell[data-slot="${n}"]`);
+  const mateOf = (id) => state.lobbyPlayers.find((pl) => pl.id === id);
+
+  function wireMute(button, video) {
+    const set = (m) => {
+      video.muted = m;
+      button.setAttribute('aria-pressed', String(m));
+      button.setAttribute('aria-label', t(m ? 'unmute' : 'mute'));
+      button.title = t(m ? 'unmute' : 'mute');
+    };
+    set(false);
+    button.onclick = () => set(!video.muted);
+  }
+
+  // Detach whatever is currently showing this stream: a floating tile, or the grid cell's picture.
+  function detachVideo(entry) {
+    if (entry.tile) {
+      entry.tile.remove();
+      entry.tile = null;
+      entry.video = null;
+      return;
+    }
+    if (entry.video) {
+      const cell = entry.video.closest('.cam-cell');
+      if (cell) {
+        cell.classList.remove('live');
+        cell.querySelector('video').srcObject = null;
+        const mute = cell.querySelector('.vtile-mute');
+        if (mute) mute.style.display = 'none';
+      }
+      entry.video = null;
+    }
+  }
+
+  function placeVideo(entry) {
+    detachVideo(entry);
+    if (!entry.stream) return;
+    if (state.camView === 'popup') {
+      // Floating tile over the maze, with the mate's name and a mute button.
+      const tile = document.createElement('div');
+      tile.className = 'vtile';
+      const video = document.createElement('video');
+      video.autoplay = true;
+      video.playsInline = true;
+      video.srcObject = entry.stream;
+      const name = document.createElement('span');
+      name.className = 'vtile-name';
+      const mate = mateOf(entry.id);
+      name.textContent = mate ? mate.name : '';
+      const mute = document.createElement('button');
+      mute.type = 'button';
+      mute.className = 'vtile-mute';
+      mute.innerHTML = MUTE_SVG;
+      mute.setAttribute('aria-pressed', 'false');
+      tile.append(video, name, mute);
+      $('video-tiles').append(tile);
+      entry.tile = tile;
+      entry.video = video;
+      wireMute(mute, video);
+    } else {
+      // The four-corner grid below the game: one cell per player slot.
+      const mate = mateOf(entry.id);
+      const cell = mate ? cellForSlot(mate.number) : null;
+      if (!cell) return; // no slot yet; the next lobby update places it
+      const video = cell.querySelector('video');
+      video.srcObject = entry.stream;
+      video.muted = false;
+      cell.classList.add('live');
+      const mute = cell.querySelector('.vtile-mute');
+      mute.style.display = '';
+      wireMute(mute, video);
+      entry.video = video;
+    }
+    entry.video.play().catch(() => {});
+  }
+
+  // Your own camera in your own grid cell (muted, so nobody hears themselves).
+  function placeOwnCamera() {
+    const me = mateOf(state.playerId);
+    const cell = me ? cellForSlot(me.number) : null;
+    if (!cell) return;
+    const video = cell.querySelector('video');
+    const live = state.camView === 'grid' && !!camStream;
+    cell.classList.toggle('live', live);
+    cell.querySelector('.vtile-mute').style.display = 'none';
+    video.srcObject = live ? camStream : null;
+    video.muted = true;
+    if (live) video.play().catch(() => {});
+  }
+
+  // Slot labels and the "you" highlight follow the roster, not the streams.
+  function renderCamTags() {
+    if (state.camView !== 'grid') return;
+    [1, 2, 3, 4].forEach((n) => {
+      const cell = cellForSlot(n);
+      const p = state.lobbyPlayers.find((pl) => pl.number === n);
+      cell.classList.toggle('you', !!p && p.id === state.playerId);
+      cell.querySelector('.cam-cell-tag').textContent = p ? `P${n} ${p.name}` : `P${n}`;
+    });
+  }
+
+  function relayoutCameras() {
+    calls.forEach((entry) => {
+      // Only move a stream when it isn't already shown where the current view wants it.
+      const placed = entry.tile
+        ? state.camView === 'popup'
+        : entry.video && document.contains(entry.video) && state.camView === 'grid';
+      if (!placed) placeVideo(entry);
+    });
+    placeOwnCamera();
+    renderCamTags();
+  }
+
+  function applyCamView() {
+    try {
+      const saved = window.localStorage.getItem(CAMVIEW_KEY);
+      if (saved === 'grid' || saved === 'popup') state.camView = saved;
+    } catch { /* private mode: keep the default */ }
+    $('cam-grid').hidden = state.camView !== 'grid';
+    $('video-tiles').style.display = state.camView === 'popup' ? 'flex' : 'none';
+    document.querySelectorAll('input[name="camview"]').forEach((r) => { r.checked = r.value === state.camView; });
+    relayoutCameras();
+  }
+
+  function setCamView(mode) {
+    if (mode !== 'grid' && mode !== 'popup') return;
+    state.camView = mode;
+    try { window.localStorage.setItem(CAMVIEW_KEY, mode); } catch { /* ignore */ }
+    applyCamView();
+  }
+
+  function setCamViewOpen(open) {
+    $('camview-pop').hidden = !open;
+    if (open) $('close-camview').focus();
+  }
+
+  document.querySelectorAll('input[name="camview"]').forEach((r) => {
+    r.addEventListener('change', () => setCamView(r.value));
+  });
+  $('game-camview').addEventListener('click', () => setCamViewOpen($('camview-pop').hidden));
+  $('close-camview').addEventListener('click', () => setCamViewOpen(false));
+  $('camview-backdrop').addEventListener('click', () => setCamViewOpen(false));
 
   function closeAllCalls() {
     calls.forEach((entry) => closeCall(entry));
@@ -966,6 +1092,7 @@
     }
     $('game-cam').classList.toggle('cam-on', state.camOn);
     refreshChrome();
+    placeOwnCamera();
     if (state.camOn) syncCalls();
   }
 
@@ -987,6 +1114,7 @@
     setQrOpen(false);
     setChatOpen(false);
     setAdminOpen(false);
+    setCamViewOpen(false);
   });
 
   // ---------- Language ----------
@@ -1018,6 +1146,7 @@
     if (state.lastErrorRaw) showError(state.lastErrorRaw);
     $('game-over-title').textContent = state.lastOverReason === 'cleared' ? t('mazeCleared') : t('gameOver');
     applyPolicy();
+    relayoutCameras();
   }
 
   $('lang-vi').addEventListener('click', () => I18n.setLang('vi'));
@@ -1291,6 +1420,7 @@
   $('lang-vi').classList.toggle('active', I18n.lang === 'vi');
   $('lang-en').classList.toggle('active', I18n.lang === 'en');
   applyPolicy();
+  applyCamView();
   renderSetupQr();
   enterRoomFromUrl();
   requestAnimationFrame(animateSlots);

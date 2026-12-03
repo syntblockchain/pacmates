@@ -234,6 +234,62 @@
     .admin-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 13px; cursor: pointer; }
     .admin-row input { width: 16px; height: 16px; accent-color: #ffe600; margin: 0; flex: none; }
     .admin-hint { margin-top: 10px; }
+    .camview-card { text-align: left; }
+    .camview-card .admin-row { font-size: 13px; }
+    #camview-pop { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; }
+    #camview-pop[hidden] { display: none; }
+
+    /* Default camera view: the four players' cameras in four even corners below the game. */
+    .cam-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+      width: 100%; max-width: 440px; margin: 6px auto 0;
+    }
+    .cam-grid[hidden] { display: none; }
+    .cam-cell {
+      position: relative; background: #000; border: 2px dashed #2a2a55; border-radius: 8px;
+      aspect-ratio: 16 / 9; overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .cam-cell.live { border-style: solid; border-color: #39ff14; }
+    .cam-cell.you { border-color: #ffe600; box-shadow: 0 0 10px rgba(255, 230, 0, 0.35); }
+    .cam-cell video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
+    .cam-cell.live video { display: block; }
+    .cam-cell .cam-cell-tag { position: relative; color: #444; font-size: 12px; letter-spacing: 2px; }
+    .cam-cell.live .cam-cell-tag {
+      position: absolute; left: 4px; top: 4px; color: #fff; font-size: 10px; letter-spacing: 0;
+      background: rgba(0, 0, 0, 0.65); padding: 1px 6px; border-radius: 4px;
+      max-width: calc(100% - 40px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .cam-cell .vtile-mute { position: absolute; right: 4px; bottom: 4px; }
+
+    /* Responsive menus and option buttons: phone, tablet, laptop. */
+    @media (max-width: 700px) {
+      body { padding: 32px 10px 12px; }
+      .card { padding: 16px 12px; }
+      .slots { grid-template-columns: 1fr 1fr; gap: 8px; }
+      .slot { min-height: 108px; }
+      #lang-toggle button { padding: 5px 7px; font-size: 9px; }
+      #chat-fab { top: 40px; width: 30px; height: 30px; }
+      .game-home { width: 26px; height: 26px; padding: 4px; }
+      .hud-right { gap: 6px; }
+      #chat-panel { left: 6px; right: 6px; bottom: 6px; width: auto; }
+      .chat-log { max-height: 34vh; }
+      .admin-card { width: calc(100vw - 20px); padding: 14px 16px; }
+      .qr-frame { width: 124px; }
+      .qr-pop-frame { width: 150px; }
+      .cam-grid { gap: 4px; }
+      .cam-cell .cam-cell-tag { font-size: 10px; letter-spacing: 1px; }
+      .cam-cell.live .cam-cell-tag { font-size: 9px; }
+    }
+    @media (min-width: 701px) and (max-width: 1100px) {
+      .card { max-width: 620px; }
+      .cam-grid { max-width: 400px; }
+      #chat-panel { width: 300px; }
+    }
+    @media (min-width: 1101px) {
+      .cam-grid { max-width: 480px; }
+      #chat-panel { width: 320px; }
+    }
 
     #game-over {
       display: none; position: absolute; inset: 40px 0 auto 0; margin: auto;
@@ -314,13 +370,22 @@
       <div class="hud-right">
         <div class="score-tag right empty" data-slot="2"></div>
         <button type="button" class="game-home" id="game-cam" aria-label="Turn camera on" title="Turn camera on" data-i18n-aria="camOff" data-i18n-title="camOff"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm13 3 5-3v10l-5-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="game-home" id="game-camview" aria-expanded="false" aria-controls="camview-pop" aria-label="Camera view options" title="Camera view options" data-i18n-aria="camViewAria" data-i18n-title="camViewAria"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
         <button type="button" class="game-home" id="game-qr" aria-expanded="false" aria-controls="game-qr-pop" aria-label="Show the QR code to scan on your phone" title="Show the QR code to scan on your phone" data-i18n-aria="qrShow" data-i18n-title="qrShow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4Zm10 0h6v6h-6ZM4 14h6v6H4Zm10 3h3v3h-3Zm3-3h3v3h-3Zm0 6h3v-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button type="button" class="game-home" id="game-admin" style="display:none;" aria-label="Room controls" title="Room controls" data-i18n-aria="roomControls" data-i18n-title="roomControls"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
         <button type="button" class="game-home" id="game-home" aria-label="Back to the lobby" title="Back to the lobby" data-i18n-aria="backToLobby" data-i18n-title="backToLobby"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h5v-6h3v6h5V9.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
     </div>
     <canvas id="game-canvas" width="528" height="528"></canvas>
-    <!-- Mates' live cameras, stacked over the right of the maze while the camera button is on. -->
+    <!-- Default camera view: the four players' cameras in four even corners right below the game.
+         The popup option moves them to the floating tiles over the maze instead. -->
+    <div id="cam-grid" class="cam-grid">
+      <div class="cam-cell" data-slot="1"><video muted playsinline autoplay></video><span class="cam-cell-tag">P1</span><button type="button" class="vtile-mute" style="display:none;" aria-pressed="false" aria-label="Mute this player" title="Mute this player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
+      <div class="cam-cell" data-slot="2"><video muted playsinline autoplay></video><span class="cam-cell-tag">P2</span><button type="button" class="vtile-mute" style="display:none;" aria-pressed="false" aria-label="Mute this player" title="Mute this player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
+      <div class="cam-cell" data-slot="3"><video muted playsinline autoplay></video><span class="cam-cell-tag">P3</span><button type="button" class="vtile-mute" style="display:none;" aria-pressed="false" aria-label="Mute this player" title="Mute this player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
+      <div class="cam-cell" data-slot="4"><video muted playsinline autoplay></video><span class="cam-cell-tag">P4</span><button type="button" class="vtile-mute" style="display:none;" aria-pressed="false" aria-label="Mute this player" title="Mute this player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
+    </div>
+    <!-- Mates' live cameras as popups: stacked over the right of the maze in the popup view. -->
     <div id="video-tiles"></div>
 
     <!-- QR code over the maze so a phone can join the race that's already running. -->
@@ -331,6 +396,17 @@
         <p class="qr-label" data-i18n="scanToJoinRace">Scan to join this race</p>
         <div class="qr-pop-frame" id="game-qr-code"></div>
         <a class="qr-link" id="game-join-link" href="#" target="_blank" rel="noopener"></a>
+      </div>
+    </div>
+
+    <!-- Camera view options: the 4-corner grid below the game (default) or floating popups. -->
+    <div id="camview-pop" hidden>
+      <div class="qr-pop-backdrop" id="camview-backdrop"></div>
+      <div class="qr-pop-card camview-card" role="dialog" aria-modal="true" aria-label="Camera view options" data-i18n-aria="camViewAria">
+        <button type="button" class="modal-x" id="close-camview" aria-label="Close" data-i18n-aria="close">&times;</button>
+        <p class="qr-label" data-i18n="camView">Camera view</p>
+        <label class="admin-row"><input type="radio" name="camview" value="grid"><span data-i18n="camViewGrid">4-corner grid below the game</span></label>
+        <label class="admin-row"><input type="radio" name="camview" value="popup"><span data-i18n="camViewPopup">Popups over the maze</span></label>
       </div>
     </div>
 
