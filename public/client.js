@@ -82,6 +82,13 @@
     lastStatusText: '',
     lastOverReason: 'over',
     camOn: false,
+    lastVoice: null,
+    // Room policy from the host: which communication modes this room allows.
+    policy: { camera: true, voice: true, chat: true, highlight: true },
+    spotlightId: null,
+    chatOpen: false,
+    chatUnread: 0,
+    chatLog: [],
   };
 
   const assets = { tiles: null, sprites: null, tintedPacman: new Map(), sounds: {} };
@@ -321,6 +328,7 @@
     state.lobbyPlayers = payload.players;
     state.started = !!payload.started;
     state.roomCode = payload.roomCode;
+    if (payload.policy) state.policy = payload.policy;
     $('setup-view').style.display = 'none';
     $('room-view').style.display = 'block';
     $('room-code-txt').textContent = payload.roomCode;
@@ -332,7 +340,145 @@
     const link = Invite.inviteUrl(location.origin + basePath(), payload.roomCode);
     $('share-link').value = link;
     history.replaceState(null, '', `${basePath()}?room=${encodeURIComponent(payload.roomCode.toLowerCase())}`);
+    applyPolicy();
   }
+
+  // ---------- Host admin controls, room chat and spotlight ----------
+  // The host's browser owns the room policy (camera / voice / chat / spotlight); net.js relays
+  // changes and stamps them onto every lobby payload. Everyone else just follows along.
+
+  function isHost() {
+    return !!state.playerId && state.playerId === state.hostId;
+  }
+
+  function renderAdmin() {
+    const host = isHost();
+    $('admin-btn').style.display = host ? 'block' : 'none';
+    $('game-admin').style.display = host ? 'block' : 'none';
+    $('pol-camera').checked = state.policy.camera;
+    $('pol-voice').checked = state.policy.voice;
+    $('pol-chat').checked = state.policy.chat;
+    $('pol-highlight').checked = state.policy.highlight;
+    document.querySelectorAll('#admin-panel input[type="checkbox"]').forEach((cb) => { cb.disabled = !host; });
+  }
+
+  function applyPolicy() {
+    const p = state.policy;
+    renderAdmin();
+    $('game-cam').disabled = !p.camera;
+    $('chat-fab').style.display = p.chat ? 'flex' : 'none';
+    if (!p.chat && state.chatOpen) setChatOpen(false);
+    if (!p.highlight) state.spotlightId = null;
+    const hint = $('controls-hint');
+    hint.textContent = t('controlsHint') + (p.highlight ? ` ${t('spotlightHint')}` : '');
+    // Voice off while the camera is on: restart the stream so the mic track goes away (and back).
+    if (state.camOn && (!p.camera || state.lastVoice !== p.voice)) {
+      const restart = p.camera && state.lastVoice !== p.voice;
+      setCamera(false);
+      if (restart) setCamera(true);
+      else if (!p.camera) showToast(t('roomCamOff'));
+    }
+    state.lastVoice = p.voice;
+    refreshChrome();
+  }
+
+  socket.on('roomPolicy', (policy) => {
+    state.policy = policy;
+    applyPolicy();
+  });
+
+  ['camera', 'voice', 'chat', 'highlight'].forEach((k) => {
+    $(`pol-${k}`).addEventListener('change', () => {
+      socket.emit('setPolicy', {
+        camera: $('pol-camera').checked,
+        voice: $('pol-voice').checked,
+        chat: $('pol-chat').checked,
+        highlight: $('pol-highlight').checked,
+      });
+    });
+  });
+
+  function setAdminOpen(open) {
+    $('admin-panel').hidden = !open;
+    if (open) renderAdmin();
+  }
+  $('admin-btn').addEventListener('click', () => setAdminOpen(true));
+  $('game-admin').addEventListener('click', () => setAdminOpen(true));
+  $('close-admin').addEventListener('click', () => setAdminOpen(false));
+  $('admin-backdrop').addEventListener('click', () => setAdminOpen(false));
+
+  // ---------- Room chat (relayed by the host, logged locally) ----------
+
+  function setChatOpen(open) {
+    state.chatOpen = open;
+    $('chat-panel').hidden = !open;
+    $('chat-fab').classList.toggle('active', open);
+    if (open) {
+      state.chatUnread = 0;
+      renderChatUnread();
+      $('chat-input').focus();
+    }
+  }
+
+  function renderChatUnread() {
+    $('chat-dot').style.display = state.chatUnread > 0 ? 'block' : 'none';
+  }
+
+  function renderChatLog() {
+    const ul = $('chat-log');
+    ul.replaceChildren(...state.chatLog.map((m) => {
+      const li = document.createElement('li');
+      li.className = m.id === state.playerId ? 'chat-item mine' : 'chat-item';
+      const who = document.createElement('span');
+      who.className = 'chat-name';
+      who.textContent = m.name;
+      const body = document.createElement('span');
+      body.textContent = m.text;
+      li.append(who, body);
+      return li;
+    }));
+    ul.scrollTop = ul.scrollHeight;
+  }
+
+  socket.on('chat', (m) => {
+    state.chatLog.push(m);
+    if (state.chatLog.length > 60) state.chatLog.shift();
+    if (!state.chatOpen) {
+      state.chatUnread++;
+      renderChatUnread();
+    }
+    renderChatLog();
+  });
+
+  $('chat-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = $('chat-input');
+    const text = input.value.trim();
+    if (!text) return;
+    socket.emit('chat', text);
+    input.value = '';
+  });
+  $('chat-fab').addEventListener('click', () => setChatOpen(!state.chatOpen));
+
+  // ---------- Spotlight: click a Pac-Man to mark them for everyone ----------
+
+  socket.on('spotlight', ({ target }) => { state.spotlightId = target || null; });
+
+  canvas.addEventListener('click', (e) => {
+    if (!state.playing || !state.policy.highlight) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) * (canvas.width / rect.width)) / TILE;
+    const y = ((e.clientY - rect.top) * (canvas.height / rect.height)) / TILE;
+    let best = null;
+    let bestD = 1.5;
+    state.currPlayers.forEach((p) => {
+      if (p.status === 'out') return;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < bestD) { bestD = d; best = p.id; }
+    });
+    // Clicking the marked player again clears the mark.
+    socket.emit('spotlight', best === state.spotlightId ? null : best);
+  });
 
   // Any player can start, but not while a race is running: whoever joins now drops straight into the
   // running race, so the lobby says so instead of offering a start the engine would refuse.
@@ -681,6 +827,8 @@
 
   window.addEventListener('keydown', (e) => {
     if (!state.playing) return;
+    // Typing in the chat box must not steer the Pac-Man.
+    if (e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
     const dir = KEY_TO_DIR[e.key];
     if (!dir) return;
     e.preventDefault();
@@ -798,10 +946,11 @@
 
   async function setCamera(on) {
     if (on) {
+      if (!state.policy.camera) { showToast(t('roomCamOff')); return; }
       try {
         camStream = await navigator.mediaDevices.getUserMedia({
           video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
-          audio: { echoCancellation: true, noiseSuppression: true },
+          audio: state.policy.voice ? { echoCancellation: true, noiseSuppression: true } : false,
         });
       } catch (err) {
         console.warn('Camera unavailable', err);
@@ -833,14 +982,19 @@
   $('game-qr').addEventListener('click', () => setQrOpen($('game-qr-pop').hidden));
   $('close-game-qr').addEventListener('click', () => setQrOpen(false));
   $('game-qr-backdrop').addEventListener('click', () => setQrOpen(false));
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') setQrOpen(false); });
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    setQrOpen(false);
+    setChatOpen(false);
+    setAdminOpen(false);
+  });
 
   // ---------- Language ----------
 
   // Buttons whose labels depend on state (camera on/off, QR open/closed): applyToDom would reset
   // them to their static titles, so re-apply the stateful ones after every language switch.
   function refreshChrome() {
-    const camTitle = t(state.camOn ? 'camOn' : 'camOff');
+    const camTitle = !state.policy.camera ? t('roomCamOff') : t(state.camOn ? 'camOn' : 'camOff');
     const cam = $('game-cam');
     cam.setAttribute('aria-label', camTitle);
     cam.setAttribute('title', camTitle);
@@ -863,7 +1017,7 @@
     $('connecting-hint').textContent = state.lastStatusText ? msg(state.lastStatusText) : t('connecting');
     if (state.lastErrorRaw) showError(state.lastErrorRaw);
     $('game-over-title').textContent = state.lastOverReason === 'cleared' ? t('mazeCleared') : t('gameOver');
-    refreshChrome();
+    applyPolicy();
   }
 
   $('lang-vi').addEventListener('click', () => I18n.setLang('vi'));
@@ -1077,6 +1231,28 @@
       drawWrapped(x, y, (wx, wy) => drawGhost(g, wx * TILE + TILE / 2, wy * TILE + TILE / 2, SPRITE_SIZE, animNow));
     });
 
+    // Spotlight ring: a pulsing double circle around the marked Pac-Man, seen by the whole room.
+    if (state.spotlightId) {
+      const hit = positions.find(([p]) => p.id === state.spotlightId);
+      if (hit) {
+        const sx = hit[1] * TILE + TILE / 2;
+        const sy = hit[2] * TILE + TILE / 2;
+        const pulse = 0.5 + 0.5 * Math.sin(now / 150);
+        ctx.save();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(sx, sy, SPRITE_SIZE * 0.6 + pulse * 3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#ffe600';
+        ctx.beginPath();
+        ctx.arc(sx, sy, SPRITE_SIZE * 0.7 + pulse * 3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     const clock = performance.now();
     state.popups = state.popups.filter((pop) => pop.until > clock);
     ctx.font = '13px "Geist Pixel", monospace';
@@ -1114,7 +1290,7 @@
   I18n.applyToDom(document);
   $('lang-vi').classList.toggle('active', I18n.lang === 'vi');
   $('lang-en').classList.toggle('active', I18n.lang === 'en');
-  refreshChrome();
+  applyPolicy();
   renderSetupQr();
   enterRoomFromUrl();
   requestAnimationFrame(animateSlots);

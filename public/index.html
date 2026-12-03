@@ -198,6 +198,42 @@
       border-radius: 8px; font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .2s;
     }
     #toast.show { opacity: 1; }
+    .game-home:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* Room chat: floating button under the language toggle, panel in the bottom-right corner. */
+    #chat-fab { position: fixed; top: 44px; right: 10px; z-index: 60; width: 34px; height: 34px; }
+    #chat-fab.active { border-color: #ffe600; }
+    #chat-dot {
+      position: absolute; top: -4px; right: -4px; width: 10px; height: 10px;
+      border-radius: 50%; background: #ff5555; border: 2px solid #000;
+    }
+    #chat-panel { position: fixed; right: 10px; bottom: 10px; z-index: 70; width: min(300px, calc(100vw - 20px)); }
+    #chat-panel[hidden] { display: none; }
+    .chat-card { background: #0d0d1f; border: 2px solid #2121de; border-radius: 12px; padding: 12px; }
+    .chat-title { color: #00ffff; font-size: 12px; margin-bottom: 6px; }
+    .chat-log {
+      list-style: none; max-height: 220px; overflow-y: auto; display: flex;
+      flex-direction: column; gap: 4px; margin-bottom: 8px; text-align: left;
+    }
+    .chat-item { font-size: 12px; line-height: 1.4; background: #000; border-radius: 6px; padding: 4px 8px; }
+    .chat-item .chat-name { color: #ffe600; margin-right: 6px; }
+    .chat-item.mine .chat-name { color: #39ff14; }
+    .chat-form { display: flex; gap: 6px; }
+    .chat-form input { flex: 1; margin: 0; padding: 8px; font-size: 13px; letter-spacing: 0; text-transform: none; text-align: left; }
+    .chat-form .btn { width: auto; margin: 0; padding: 8px 12px; font-size: 13px; }
+
+    /* Host admin panel: which communication modes this room allows. */
+    #admin-panel { position: fixed; inset: 0; z-index: 75; display: flex; align-items: center; justify-content: center; }
+    #admin-panel[hidden] { display: none; }
+    .admin-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.6); }
+    .admin-card {
+      position: relative; background: #0d0d1f; border: 2px solid #ffe600; border-radius: 12px;
+      padding: 18px 22px; width: min(320px, calc(100vw - 32px)); text-align: left;
+    }
+    .admin-title { color: #ffe600; font-size: 14px; margin-bottom: 10px; }
+    .admin-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 13px; cursor: pointer; }
+    .admin-row input { width: 16px; height: 16px; accent-color: #ffe600; margin: 0; flex: none; }
+    .admin-hint { margin-top: 10px; }
 
     #game-over {
       display: none; position: absolute; inset: 40px 0 auto 0; margin: auto;
@@ -217,6 +253,9 @@
     <button type="button" id="lang-vi" lang="vi">TIẾNG VIỆT</button>
     <button type="button" id="lang-en" lang="en">ENGLISH</button>
   </div>
+
+  <!-- Room chat, on every screen; the host can switch chat off for the whole room. -->
+  <button type="button" class="game-home" id="chat-fab" style="display:none;" aria-label="Open or close the room chat" title="Open or close the room chat" data-i18n-aria="chatAria" data-i18n-title="chatAria"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span id="chat-dot" style="display:none;"></span></button>
 
   <header>
     <span class="brand-tag">GAME9K</span>
@@ -261,6 +300,8 @@
         <div class="qr-frame" id="lobby-qr-code"></div>
         <a class="qr-link" id="lobby-join-link" href="#" target="_blank" rel="noopener"></a>
       </div>
+      <!-- Host admin: which communication modes this room allows. Hidden from everyone but the host. -->
+      <button class="btn secondary" id="admin-btn" style="display:none;" data-i18n="roomControls">Room controls</button>
       <button class="btn ghost" id="leave-btn" data-i18n="leaveRoom">Leave Room</button>
     </div>
 
@@ -274,6 +315,7 @@
         <div class="score-tag right empty" data-slot="2"></div>
         <button type="button" class="game-home" id="game-cam" aria-label="Turn camera on" title="Turn camera on" data-i18n-aria="camOff" data-i18n-title="camOff"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm13 3 5-3v10l-5-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button type="button" class="game-home" id="game-qr" aria-expanded="false" aria-controls="game-qr-pop" aria-label="Show the QR code to scan on your phone" title="Show the QR code to scan on your phone" data-i18n-aria="qrShow" data-i18n-title="qrShow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4Zm10 0h6v6h-6ZM4 14h6v6H4Zm10 3h3v3h-3Zm3-3h3v3h-3Zm0 6h3v-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="game-home" id="game-admin" style="display:none;" aria-label="Room controls" title="Room controls" data-i18n-aria="roomControls" data-i18n-title="roomControls"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
         <button type="button" class="game-home" id="game-home" aria-label="Back to the lobby" title="Back to the lobby" data-i18n-aria="backToLobby" data-i18n-title="backToLobby"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h5v-6h3v6h5V9.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
     </div>
@@ -296,7 +338,7 @@
       <div class="score-tag empty" data-slot="3"></div>
       <div class="score-tag right empty" data-slot="4"></div>
     </div>
-    <p class="hint" data-i18n="controlsHint">Arrow keys or WASD to move. Eat a power pellet to eat ghosts and other Pacmates!</p>
+    <p class="hint" id="controls-hint">Arrow keys or WASD to move. Eat a power pellet to eat ghosts and other Pacmates!</p>
 
     <div id="game-over" class="card">
       <h3 id="game-over-title">GAME OVER</h3>
@@ -308,6 +350,32 @@
       </div>
       <button class="btn" id="again-btn" data-i18n="playAgain">Play Again</button>
       <button class="btn ghost" id="exit-btn" data-i18n="backToLobby">Back to Lobby</button>
+    </div>
+  </div>
+
+  <!-- Room chat panel: opened from the floating chat button, available on every screen. -->
+  <div id="chat-panel" hidden>
+    <div class="chat-card">
+      <p class="chat-title" data-i18n="chatTitle">Room chat</p>
+      <ul class="chat-log" id="chat-log"></ul>
+      <form class="chat-form" id="chat-form">
+        <input type="text" id="chat-input" maxlength="200" autocomplete="off" placeholder="Message…" data-i18n-placeholder="chatPlaceholder">
+        <button class="btn secondary" type="submit" data-i18n="chatSend">Send</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Host admin: the room's communication switches, relayed to everyone by the host. -->
+  <div id="admin-panel" hidden>
+    <div class="admin-backdrop" id="admin-backdrop"></div>
+    <div class="admin-card" role="dialog" aria-modal="true" aria-label="Room controls" data-i18n-aria="roomControls">
+      <button type="button" class="modal-x" id="close-admin" aria-label="Close" data-i18n-aria="close">&times;</button>
+      <p class="admin-title" data-i18n="roomControls">Room controls</p>
+      <label class="admin-row"><input type="checkbox" id="pol-camera"><span data-i18n="adminCamera">Camera (video)</span></label>
+      <label class="admin-row"><input type="checkbox" id="pol-voice"><span data-i18n="adminVoice">Voice (mic)</span></label>
+      <label class="admin-row"><input type="checkbox" id="pol-chat"><span data-i18n="adminChat">Chat</span></label>
+      <label class="admin-row"><input type="checkbox" id="pol-highlight"><span data-i18n="adminHighlight">Spotlight (highlight)</span></label>
+      <p class="qr-label admin-hint" data-i18n="adminHint">Only the host can change these.</p>
     </div>
   </div>
 
