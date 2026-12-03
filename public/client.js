@@ -873,7 +873,7 @@
     const box = $(boxId);
     box.replaceChildren(...[1, 2, 3, 4].map((n) => {
       const cell = document.createElement('div');
-      cell.className = `cam-cell co-${n}`;
+      cell.className = 'cam-cell';
       cell.dataset.slot = String(n);
       cell.innerHTML = `<video muted playsinline autoplay></video><span class="cam-cell-tag">P${n}</span>`
         + `<button type="button" class="vtile-mute" style="display:none;" aria-pressed="false" aria-label="Mute this player" title="Mute this player">${MUTE_SVG}</button>`;

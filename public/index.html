@@ -244,16 +244,20 @@
     #stage canvas { display: block; }
     /* Default camera view: the four players' cameras in four even corners inside the game
        background, over the maze. */
-    .cam-overlay { position: absolute; inset: 0; pointer-events: none; }
+    /* Default camera view: the four players' cameras fill four even quadrants of the game screen
+       (a quarter of it each), semi-transparent so the maze stays visible behind them. Clicks pass
+       through the cells to the maze (only the mute button takes clicks). */
+    .cam-overlay {
+      position: absolute; inset: 0; pointer-events: none;
+      display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 4px;
+    }
     .cam-overlay[hidden] { display: none; }
     .cam-overlay .cam-cell {
-      position: absolute; width: clamp(76px, 22%, 150px);
-      background: rgba(0, 0, 0, 0.78); pointer-events: auto;
+      aspect-ratio: auto; background: rgba(0, 0, 0, 0.28); pointer-events: none;
     }
-    .cam-overlay .co-1 { top: 4px; left: 4px; }
-    .cam-overlay .co-2 { top: 4px; right: 4px; }
-    .cam-overlay .co-3 { bottom: 4px; left: 4px; }
-    .cam-overlay .co-4 { bottom: 4px; right: 4px; }
+    .cam-overlay .cam-cell.live { background: rgba(0, 0, 0, 0.12); }
+    .cam-overlay .cam-cell video { opacity: 0.78; }
+    .cam-overlay .cam-cell .vtile-mute { pointer-events: auto; }
     /* Camera view "below the game": the same four corners as a 2x2 grid under the canvas. */
     .cam-grid {
       display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
