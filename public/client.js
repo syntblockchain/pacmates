@@ -863,8 +863,27 @@
 
   // ---------- Camera views: a 2x2 grid of the four players below the game (default), or popups ----------
 
+  const CAMVIEWS = ['overlay', 'grid', 'popup'];
   const CAMVIEW_KEY = 'g9k-pacmates-camview';
   const MUTE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+
+  // The four camera cells are built once per container, so the in-screen corners over the maze
+  // and the 2x2 grid below the game share one cell structure (and one rendering path).
+  function buildCamCells(boxId) {
+    const box = $(boxId);
+    box.replaceChildren(...[1, 2, 3, 4].map((n) => {
+      const cell = document.createElement('div');
+      cell.className = `cam-cell co-${n}`;
+      cell.dataset.slot = String(n);
+      cell.innerHTML = `<video muted playsinline autoplay></video><span class="cam-cell-tag">P${n}</span>`
+        + `<button type="button" class="vtile-mute" style="display:none;" aria-pressed="false" aria-label="Mute this player" title="Mute this player">${MUTE_SVG}</button>`;
+      return cell;
+    }));
+  }
+
+  // The box the four corners live in for the current view: over the maze or under the canvas.
+  const camBox = () => (state.camView === 'overlay' ? $('cam-overlay') : $('cam-grid'));
+  const cellForSlot = (n) => camBox().querySelector(`.cam-cell[data-slot="${n}"]`);
 
   function trackCall(call) {
     const entry = { id: call.peer, call, stream: null, video: null, tile: null, started: performance.now() };
@@ -887,7 +906,6 @@
 
   // ---------- Where each stream is drawn ----------
 
-  const cellForSlot = (n) => document.querySelector(`#cam-grid .cam-cell[data-slot="${n}"]`);
   const mateOf = (id) => state.lobbyPlayers.find((pl) => pl.id === id);
 
   function wireMute(button, video) {
@@ -947,7 +965,7 @@
       entry.video = video;
       wireMute(mute, video);
     } else {
-      // The four-corner grid below the game: one cell per player slot.
+      // The active four-corner box (over the maze, or below the game): one cell per player slot.
       const mate = mateOf(entry.id);
       const cell = mate ? cellForSlot(mate.number) : null;
       if (!cell) return; // no slot yet; the next lobby update places it
@@ -969,7 +987,7 @@
     const cell = me ? cellForSlot(me.number) : null;
     if (!cell) return;
     const video = cell.querySelector('video');
-    const live = state.camView === 'grid' && !!camStream;
+    const live = state.camView !== 'popup' && !!camStream;
     cell.classList.toggle('live', live);
     cell.querySelector('.vtile-mute').style.display = 'none';
     video.srcObject = live ? camStream : null;
@@ -979,9 +997,10 @@
 
   // Slot labels and the "you" highlight follow the roster, not the streams.
   function renderCamTags() {
-    if (state.camView !== 'grid') return;
+    if (state.camView === 'popup') return;
+    const box = camBox();
     [1, 2, 3, 4].forEach((n) => {
-      const cell = cellForSlot(n);
+      const cell = box.querySelector(`.cam-cell[data-slot="${n}"]`);
       const p = state.lobbyPlayers.find((pl) => pl.number === n);
       cell.classList.toggle('you', !!p && p.id === state.playerId);
       cell.querySelector('.cam-cell-tag').textContent = p ? `P${n} ${p.name}` : `P${n}`;
@@ -1003,16 +1022,17 @@
   function applyCamView() {
     try {
       const saved = window.localStorage.getItem(CAMVIEW_KEY);
-      if (saved === 'grid' || saved === 'popup') state.camView = saved;
+      if (CAMVIEWS.includes(saved)) state.camView = saved;
     } catch { /* private mode: keep the default */ }
     $('cam-grid').hidden = state.camView !== 'grid';
+    $('cam-overlay').hidden = state.camView !== 'overlay';
     $('video-tiles').style.display = state.camView === 'popup' ? 'flex' : 'none';
     document.querySelectorAll('input[name="camview"]').forEach((r) => { r.checked = r.value === state.camView; });
     relayoutCameras();
   }
 
   function setCamView(mode) {
-    if (mode !== 'grid' && mode !== 'popup') return;
+    if (!CAMVIEWS.includes(mode)) return;
     state.camView = mode;
     try { window.localStorage.setItem(CAMVIEW_KEY, mode); } catch { /* ignore */ }
     applyCamView();
@@ -1420,6 +1440,8 @@
   $('lang-vi').classList.toggle('active', I18n.lang === 'vi');
   $('lang-en').classList.toggle('active', I18n.lang === 'en');
   applyPolicy();
+  buildCamCells('cam-overlay');
+  buildCamCells('cam-grid');
   applyCamView();
   renderSetupQr();
   enterRoomFromUrl();
