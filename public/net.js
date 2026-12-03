@@ -102,6 +102,16 @@
     let heartbeat = null; // host only: the ping that tells mates the host is alive
     let hostWatchdog = null; // client only: notices a host that stopped pinging
     let lastHostPing = 0;
+    // Room policy: which communication modes this room allows (camera, voice, chat, spotlight).
+    // Only the host's browser changes it; every lobby payload and join ack carries it, so each
+    // browser knows what it may use. Reset when leaving or taking over a room.
+    const defaultPolicy = () => ({ camera: true, voice: true, chat: true, highlight: true });
+    let policy = defaultPolicy();
+    const sanitisePolicy = (p) => {
+      const out = {};
+      for (const k of Object.keys(defaultPolicy())) out[k] = !!(p && p[k]);
+      return out;
+    };
     // Each create/join/enter bumps this; an older attempt that's still running (its timer, retries,
     // backup rooms) stops as soon as it sees it's been replaced, and its answer is never delivered.
     let attempt = 0;
@@ -123,6 +133,7 @@
       conns.clear();
       heartbeat = null;
       hostWatchdog = null;
+      policy = defaultPolicy();
       if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
       if (hostWatchdog) { clearInterval(hostWatchdog); hostWatchdog = null; }
       lastHostPing = 0;
@@ -140,15 +151,35 @@
       dispatch(ev, typeof structuredClone === 'function' ? structuredClone(data) : JSON.parse(JSON.stringify(data)));
     }
 
+    // Lobby payloads and the started-game payload carry the room policy along.
+    const withPolicy = (ev, data) =>
+      ev === 'lobbyUpdate' || ev === 'gameStarted' ? { ...data, policy } : data;
+
     function hostSend(id, ev, data) {
+      data = withPolicy(ev, data);
       if (id === localId) return deliverLocal(ev, data);
       const conn = conns.get(id);
       if (conn && conn.open) conn.send({ ev, data });
     }
 
     function hostBroadcast(ev, data) {
+      data = withPolicy(ev, data);
       deliverLocal(ev, data);
       conns.forEach((conn) => { if (conn.open) conn.send({ ev, data }); });
+    }
+
+    // Chat and spotlight are pure relay: the host validates and passes them on to the room.
+    const playerName = (id) => (room && room.players.get(id) && room.players.get(id).name) || '';
+    function relayChat(id, text) {
+      if (!policy.chat) return;
+      const clean = String(text ?? '').trim().slice(0, 200);
+      if (!clean) return;
+      hostBroadcast('chat', { id, name: playerName(id), text: clean });
+    }
+    function relaySpotlight(id, target) {
+      if (!policy.highlight) return;
+      const pick = target && room && room.players.has(target) ? target : null;
+      hostBroadcast('spotlight', { target: pick, by: id });
     }
 
     function acceptConnection(conn) {
@@ -157,7 +188,7 @@
         const id = conn.peer;
         if (msg.ev === 'joinRoom') {
           const res = room.join(id, typeof msg.name === 'string' ? msg.name : undefined);
-          conn.send({ ack: msg.ack, res: res.ok ? { ok: true, ...res.payload } : res });
+          conn.send({ ack: msg.ack, res: res.ok ? { ok: true, ...res.payload, policy } : res });
           if (res.ok) {
             conns.set(id, conn);
             room.announceJoin(id);
@@ -171,6 +202,14 @@
         if (msg.ev === 'startGame') room.start(id);
         else if (msg.ev === 'input') room.input(id, args[0]);
         else if (msg.ev === 'leaveRoom') conn.close();
+        else if (msg.ev === 'setPolicy') {
+          // Only the host (the room's admin) may change what the room allows.
+          if (id === room.hostId) {
+            policy = sanitisePolicy(args[0]);
+            hostBroadcast('roomPolicy', policy);
+          }
+        } else if (msg.ev === 'chat') relayChat(id, args[0]);
+        else if (msg.ev === 'spotlight') relaySpotlight(id, args[0]);
       });
       conn.on('close', () => {
         if (conns.get(conn.peer) !== conn) return;
@@ -205,7 +244,7 @@
           clearInterval: ticker.clearInterval,
         });
         const res = room.join(localId, preferredName);
-        ack({ ok: true, ...res.payload });
+        ack({ ok: true, ...res.payload, policy });
         room.announceJoin(localId);
         // Mates' cameras ride on this Peer object (client.js listens for the 'peer' event).
         dispatch('peer', { peer: p, id: localId });
@@ -417,6 +456,11 @@
       if (mode === 'host' && room) {
         if (ev === 'startGame') room.start(localId);
         else if (ev === 'input') room.input(localId, args[0]);
+        else if (ev === 'setPolicy' && localId === room.hostId) {
+          policy = sanitisePolicy(args[0]);
+          hostBroadcast('roomPolicy', policy);
+        } else if (ev === 'chat') relayChat(localId, args[0]);
+        else if (ev === 'spotlight') relaySpotlight(localId, args[0]);
       } else if (mode === 'client' && hostConn && hostConn.open) {
         hostConn.send({ ev, args });
       }
