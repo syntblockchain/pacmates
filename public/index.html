@@ -239,7 +239,22 @@
     #camview-pop { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; }
     #camview-pop[hidden] { display: none; }
 
-    /* Default camera view: the four players' cameras in four even corners below the game. */
+    /* The maze wrapper: the in-screen camera corners sit over it. */
+    #stage { position: relative; max-width: 100%; }
+    #stage canvas { display: block; }
+    /* Default camera view: the four players' cameras in four even corners inside the game
+       background, over the maze. */
+    .cam-overlay { position: absolute; inset: 0; pointer-events: none; }
+    .cam-overlay[hidden] { display: none; }
+    .cam-overlay .cam-cell {
+      position: absolute; width: clamp(76px, 22%, 150px);
+      background: rgba(0, 0, 0, 0.78); pointer-events: auto;
+    }
+    .cam-overlay .co-1 { top: 4px; left: 4px; }
+    .cam-overlay .co-2 { top: 4px; right: 4px; }
+    .cam-overlay .co-3 { bottom: 4px; left: 4px; }
+    .cam-overlay .co-4 { bottom: 4px; right: 4px; }
+    /* Camera view "below the game": the same four corners as a 2x2 grid under the canvas. */
     .cam-grid {
       display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
       width: 100%; max-width: 440px; margin: 6px auto 0;
@@ -280,6 +295,7 @@
       .cam-grid { gap: 4px; }
       .cam-cell .cam-cell-tag { font-size: 10px; letter-spacing: 1px; }
       .cam-cell.live .cam-cell-tag { font-size: 9px; }
+      .cam-overlay .cam-cell { width: clamp(64px, 24%, 110px); }
     }
     @media (min-width: 701px) and (max-width: 1100px) {
       .card { max-width: 620px; }
@@ -376,15 +392,15 @@
         <button type="button" class="game-home" id="game-home" aria-label="Back to the lobby" title="Back to the lobby" data-i18n-aria="backToLobby" data-i18n-title="backToLobby"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h5v-6h3v6h5V9.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
     </div>
-    <canvas id="game-canvas" width="528" height="528"></canvas>
-    <!-- Default camera view: the four players' cameras in four even corners right below the game.
-         The popup option moves them to the floating tiles over the maze instead. -->
-    <div id="cam-grid" class="cam-grid">
-      <div class="cam-cell" data-slot="1"><video muted playsinline autoplay></video><span class="cam-cell-tag">P1</span><button type="button" class="vtile-mute" style="display:none;" aria-pressed="false" aria-label="Mute this player" title="Mute this player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
-      <div class="cam-cell" data-slot="2"><video muted playsinline autoplay></video><span class="cam-cell-tag">P2</span><button type="button" class="vtile-mute" style="display:none;" aria-pressed="false" aria-label="Mute this player" title="Mute this player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
-      <div class="cam-cell" data-slot="3"><video muted playsinline autoplay></video><span class="cam-cell-tag">P3</span><button type="button" class="vtile-mute" style="display:none;" aria-pressed="false" aria-label="Mute this player" title="Mute this player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
-      <div class="cam-cell" data-slot="4"><video muted playsinline autoplay></video><span class="cam-cell-tag">P4</span><button type="button" class="vtile-mute" style="display:none;" aria-pressed="false" aria-label="Mute this player" title="Mute this player"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>
+    <!-- The maze with the in-screen camera corners over it (default view). -->
+    <div id="stage">
+      <canvas id="game-canvas" width="528" height="528"></canvas>
+      <!-- Default camera view: the four players' cameras in four even corners inside the game
+           background. The other options move them below the game or into floating popups. -->
+      <div id="cam-overlay" class="cam-overlay"></div>
     </div>
+    <!-- Camera view "below the game": four even corners under the canvas (cells built by client.js). -->
+    <div id="cam-grid" class="cam-grid"></div>
     <!-- Mates' live cameras as popups: stacked over the right of the maze in the popup view. -->
     <div id="video-tiles"></div>
 
@@ -405,7 +421,8 @@
       <div class="qr-pop-card camview-card" role="dialog" aria-modal="true" aria-label="Camera view options" data-i18n-aria="camViewAria">
         <button type="button" class="modal-x" id="close-camview" aria-label="Close" data-i18n-aria="close">&times;</button>
         <p class="qr-label" data-i18n="camView">Camera view</p>
-        <label class="admin-row"><input type="radio" name="camview" value="grid"><span data-i18n="camViewGrid">4-corner grid below the game</span></label>
+        <label class="admin-row"><input type="radio" name="camview" value="overlay"><span data-i18n="camViewOverlay">Inside the game, 4 corners</span></label>
+        <label class="admin-row"><input type="radio" name="camview" value="grid"><span data-i18n="camViewGrid">Below the game, 4 corners</span></label>
         <label class="admin-row"><input type="radio" name="camview" value="popup"><span data-i18n="camViewPopup">Popups over the maze</span></label>
       </div>
     </div>
