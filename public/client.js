@@ -83,7 +83,7 @@
     lastOverReason: 'over',
     camOn: false,
     lastVoice: null,
-    camView: 'grid',
+    camView: 'overlay',
     // Room policy from the host: which communication modes this room allows.
     policy: { camera: true, voice: true, chat: true, highlight: true },
     spotlightId: null,
@@ -981,13 +981,35 @@
     entry.video.play().catch(() => {});
   }
 
-  // Your own camera in your own grid cell (muted, so nobody hears themselves).
+  // Your own camera (muted, so nobody hears themselves): in the popup view it gets a floating
+  // tile of its own — on top of the stack, yellow-framed — so popup mode always shows your
+  // picture even when no mate has a call open; in the other views it lives in your corner cell.
   function placeOwnCamera() {
+    const own = $('video-tiles').querySelector('.vtile.own');
+    if (own) own.remove();
+    if (state.camView === 'popup') {
+      if (!camStream) return;
+      const me = mateOf(state.playerId);
+      const tile = document.createElement('div');
+      tile.className = 'vtile own';
+      const video = document.createElement('video');
+      video.autoplay = true;
+      video.playsInline = true;
+      video.muted = true;
+      video.srcObject = camStream;
+      const name = document.createElement('span');
+      name.className = 'vtile-name';
+      name.textContent = me ? `${me.name} · ${t('you')}` : t('you');
+      tile.append(video, name);
+      $('video-tiles').prepend(tile);
+      video.play().catch(() => {});
+      return;
+    }
     const me = mateOf(state.playerId);
     const cell = me ? cellForSlot(me.number) : null;
     if (!cell) return;
     const video = cell.querySelector('video');
-    const live = state.camView !== 'popup' && !!camStream;
+    const live = !!camStream;
     cell.classList.toggle('live', live);
     cell.querySelector('.vtile-mute').style.display = 'none';
     video.srcObject = live ? camStream : null;
