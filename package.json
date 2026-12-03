@@ -1,7 +1,7 @@
 {
-  "name": "pacmates",
-  "version": "1.0.0",
-  "description": "Online multiplayer for up to 4 mates. Peer-to-peer, runs on GitHub Pages",
+  "name": "game9k-pacmates",
+  "version": "2.0.0",
+  "description": "Game9KPacMates: online multiplayer for up to 4 mates. Peer-to-peer, runs on GitHub Pages",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

@@ -1,12 +1,17 @@
-// Peer-to-peer networking for Pacmates. No game server is needed:
+// Peer-to-peer networking for Game9KPacMates. No game server is needed:
 // - The host's browser runs the authoritative GameRoom from engine.js and registers the PeerJS
-//   id `pacmates-v1-<ROOMCODE>`, so the 4-letter room code is all mates need to connect.
+//   id `game9k-pacmates-v2-<ROOMCODE>`, so the 4-letter room code is all mates need to connect.
 // - Joiners open a WebRTC data channel to the host and only send input; the host streams state back.
+// - The host also pings every couple of seconds: a frozen host tab never closes its connections, so
+//   the heartbeat is the only way mates notice it is gone and hand hosting over.
 // - Link rooms (e.g. /pacmates/mate): the first visitor hosts, later visitors join. If the host leaves,
 //   the remaining players hand hosting to the next player, so the room lives while anyone is in it.
+// - The host's PeerJS object is handed to client.js with a 'peer' event, so players can also put
+//   camera video and audio over WebRTC; the TURN relay in config.js covers those connections too.
 // The API mirrors the Socket.IO calls client.js used: net.on(event, fn) and net.emit(event, ...args, ack).
 (function () {
-  const PEER_PREFIX = 'pacmates-v1-';
+  // Bumped to v2 for the Game9K rename, so old and new builds never meet in the same room.
+  const PEER_PREFIX = 'game9k-pacmates-v2-';
   const CONNECT_TIMEOUT_MS = 12000;
   // Once the matchmaking server's answered, how long to wait for the room's host before moving on.
   const HOST_TIMEOUT_MS = 8000;
@@ -17,6 +22,10 @@
     "Found the room but couldn't connect to the host. A firewall or VPN may be blocking peer-to-peer connections.";
   const ENTER_ROOM_DEADLINE_MS = 45000; // a crashed host's ID can stay reserved on the PeerJS server for a while
   const HANDOVER_STAGGER_MS = 1500;
+  // The host pings every HEARTBEAT_MS. A client that hears nothing for HOST_LOST_MS treats the host
+  // as gone (a frozen tab keeps its connections open) and takes over hosting.
+  const HEARTBEAT_MS = 2000;
+  const HOST_LOST_MS = 9000;
   // A link room whose host can't be reached (a crashed or frozen tab still holding the name, or a host
   // on a network nobody can connect to) would block the name. Instead everyone falls through, in the
   // same order, to backup rooms NAME_2, NAME_3... ('_' can't appear in typed room names, so these never
@@ -35,7 +44,7 @@
     if (iceServersPromise) return iceServersPromise;
     iceServersPromise = (async () => {
       const stun = [{ urls: 'stun:stun.l.google.com:19302' }];
-      const url = (window.PACMATES_CONFIG || {}).turnCredentialsUrl;
+      const url = (window.GAME9K_PACMATES_CONFIG || {}).turnCredentialsUrl;
       if (!url) return stun;
       try {
         const controller = new AbortController();
@@ -90,6 +99,9 @@
     let hostConn = null;
     let localId = null;
     let lastLobby = null; // client only: latest lobby, used to decide who takes over hosting
+    let heartbeat = null; // host only: the ping that tells mates the host is alive
+    let hostWatchdog = null; // client only: notices a host that stopped pinging
+    let lastHostPing = 0;
     // Each create/join/enter bumps this; an older attempt that's still running (its timer, retries,
     // backup rooms) stops as soon as it sees it's been replaced, and its answer is never delivered.
     let attempt = 0;
@@ -109,6 +121,11 @@
       localId = null;
       lastLobby = null;
       conns.clear();
+      heartbeat = null;
+      hostWatchdog = null;
+      if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
+      if (hostWatchdog) { clearInterval(hostWatchdog); hostWatchdog = null; }
+      lastHostPing = 0;
       if (old.room) old.room.destroy();
       if (old.ticker) old.ticker.stop();
       old.conns.forEach((c) => c.close());
@@ -190,6 +207,10 @@
         const res = room.join(localId, preferredName);
         ack({ ok: true, ...res.payload });
         room.announceJoin(localId);
+        // Mates' cameras ride on this Peer object (client.js listens for the 'peer' event).
+        dispatch('peer', { peer: p, id: localId });
+        // Ping so mates can tell a live host from a frozen one.
+        heartbeat = setInterval(() => hostBroadcast('hostPing', { t: Date.now() }), HEARTBEAT_MS);
       });
       p.on('connection', acceptConnection);
       // Losing the signalling server doesn't drop existing players; reconnect so new mates can still join.
@@ -253,10 +274,16 @@
               mode = 'client';
               localId = p.id;
               lastLobby = msg.res;
+              // The host just answered: start watching its heartbeat, and hand it over for camera
+              // calls (client.js listens for the 'peer' event).
+              lastHostPing = Date.now();
+              startHostWatchdog(code);
+              dispatch('peer', { peer: p, id: localId });
             }
             return finish(msg.res || { ok: false, error: 'Unexpected reply from host.' });
           }
           if (!msg.ev || mode !== 'client') return;
+          if (msg.ev === 'hostPing') { lastHostPing = Date.now(); return; }
           if (msg.ev === 'lobbyUpdate' || msg.ev === 'gameStarted') lastLobby = msg.data;
           dispatch(msg.ev, msg.data);
         });
@@ -316,17 +343,29 @@
       }, preferredName);
     }
 
-    // The host left: the lowest-numbered remaining player re-hosts first and everyone else rejoins them.
-    function handOver(code) {
+    // A frozen host tab never closes its connections, so the only sign it is gone is the heartbeat
+    // stopping. Then take over hosting, the same way as when the host leaves on purpose.
+    function startHostWatchdog(code) {
+      if (hostWatchdog) return;
+      hostWatchdog = setInterval(() => {
+        if (mode !== 'client') return;
+        if (Date.now() - lastHostPing > HOST_LOST_MS) handOver(code, 'hostLost');
+      }, HEARTBEAT_MS);
+    }
+
+    // The host left or went quiet: the lowest-numbered remaining player re-hosts first and everyone
+    // else rejoins them. `reason` is an i18n key ('hostLeft' | 'hostLost') for the reconnect hint.
+    function handOver(code, reason = 'hostLeft') {
       const me = localId;
       const lobby = lastLobby;
       teardown();
+      const hostId = lobby && lobby.hostId;
       const others = ((lobby && lobby.players) || [])
-        .filter((p) => p.id !== lobby.hostId)
+        .filter((p) => p.id !== hostId)
         .sort((a, b) => a.number - b.number);
       const rank = Math.max(0, others.findIndex((p) => p.id === me));
       const myName = (((lobby && lobby.players) || []).find((p) => p.id === me) || {}).name;
-      dispatch('reconnecting', 'The host left. Reconnecting...');
+      dispatch('reconnecting', reason);
       const [base, slot] = splitSlot(code);
       const mine = ++attempt;
       setTimeout(() => {
@@ -392,6 +431,10 @@
       emit,
       get isHost() {
         return mode === 'host';
+      },
+      // Our own PeerJS id: camera calls need it to pick who dials whom (smaller id calls first).
+      get id() {
+        return localId;
       },
     };
   }
