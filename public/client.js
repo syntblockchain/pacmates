@@ -1,5 +1,9 @@
 (() => {
   const socket = window.PacmatesNet.createNet();
+  const I18n = window.PacmatesI18n;
+  const Invite = window.PacmatesInvite;
+  const t = (key, params) => I18n.t(key, params);
+  const msg = (text) => I18n.msg(text);
 
   // Asset layout matches github.com/bhattaraib58/Pacman-2Player (image/, audio/, font/).
   const ASSET_PATHS = {
@@ -71,6 +75,13 @@
     lastSnapshotAt: 0,
     playing: false,
     rafId: null,
+    started: false, // a race is running: late joiners drop into it instead of waiting in the lobby
+    roomCode: '',
+    scorePlayers: [],
+    lastErrorRaw: '',
+    lastStatusText: '',
+    lastOverReason: 'over',
+    camOn: false,
   };
 
   const assets = { tiles: null, sprites: null, tintedPacman: new Map(), sounds: {} };
@@ -188,12 +199,13 @@
 
   // ---------- Lobby UI ----------
 
-  function showError(msg) {
-    $('error-msg').textContent = msg || '';
+  function showError(raw) {
+    state.lastErrorRaw = raw || '';
+    $('error-msg').textContent = state.lastErrorRaw ? msg(state.lastErrorRaw) : '';
   }
 
   function playerLabel(p) {
-    return `${p.name}${p.id === state.playerId ? ' (YOU)' : ''}`;
+    return `${p.name}${p.id === state.playerId ? ` ${t('you')}` : ''}`;
   }
 
   const FACING_ANGLE = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 };
@@ -261,10 +273,10 @@
       slot.classList.toggle('you', !!isYou);
       slot.style.color = p ? p.color : '';
       slot.style.borderColor = p ? p.color : '';
-      slot.querySelector('.slot-name').textContent = p ? (p.name || 'YOU') : 'EMPTY';
+      slot.querySelector('.slot-name').textContent = p ? (p.name || t('youPlain')) : t('emptySlot');
       let tag = '';
       if (p && p !== PREVIEW_PLAYER) {
-        tag = [isYou && '(YOU)', !state.linkRoom && p.id === state.hostId && 'HOST'].filter(Boolean).join(' ');
+        tag = [isYou && t('you'), !state.linkRoom && p.id === state.hostId && t('hostTag')].filter(Boolean).join(' ');
       }
       slot.querySelector('.slot-tag').textContent = tag;
     });
@@ -307,19 +319,62 @@
   function applyLobby(payload) {
     state.hostId = payload.hostId;
     state.lobbyPlayers = payload.players;
+    state.started = !!payload.started;
+    state.roomCode = payload.roomCode;
     $('setup-view').style.display = 'none';
     $('room-view').style.display = 'block';
     $('room-code-txt').textContent = payload.roomCode;
     $('lobby-card').classList.toggle('link-room', state.linkRoom);
     renderSlots();
-    // Any player can start.
-    const count = payload.players.length;
-    $('start-btn').textContent = `Start game with ${count} player${count === 1 ? '' : 's'}`;
-    $('start-btn').style.display = 'block';
+    renderStartButton();
+    renderInviteQr();
     $('room-code-txt').classList.toggle('long', payload.roomCode.length > 6);
-    const link = shareLink(payload.roomCode);
+    const link = Invite.inviteUrl(location.origin + basePath(), payload.roomCode);
     $('share-link').value = link;
     history.replaceState(null, '', `${basePath()}?room=${encodeURIComponent(payload.roomCode.toLowerCase())}`);
+  }
+
+  // Any player can start, but not while a race is running: whoever joins now drops straight into the
+  // running race, so the lobby says so instead of offering a start the engine would refuse.
+  function renderStartButton() {
+    const count = state.lobbyPlayers.length;
+    const btn = $('start-btn');
+    btn.disabled = state.started;
+    btn.textContent = state.started
+      ? t('inGameBtn')
+      : t(count === 1 ? 'startGame1' : 'startGameN', { n: count });
+    btn.style.display = 'block';
+    $('in-progress-hint').style.display = state.started ? 'block' : 'none';
+  }
+
+  // ---------- QR invites ----------
+  // One code per room, drawn in three places: the lobby, over the maze (HUD button) and the
+  // game-over card. Rebuilt only when the room or the language changes.
+
+  let qrRoom = ''; // the link the codes currently show
+
+  function drawQr(frameId, url, label) {
+    $(frameId).innerHTML = Invite.qrSvg(url, label);
+  }
+
+  function renderInviteQr() {
+    if (!state.roomCode) return;
+    const url = Invite.inviteUrl(location.origin + basePath(), state.roomCode);
+    const shown = url.replace(/^https?:\/\//, '');
+    $('lobby-join-link').href = url;
+    $('lobby-join-link').textContent = shown;
+    $('game-join-link').href = url;
+    $('game-join-link').textContent = shown;
+    if (url === qrRoom) return;
+    qrRoom = url;
+    drawQr('lobby-qr-code', url, t('scanToJoin'));
+    drawQr('game-qr-code', url, t('scanToJoinRace'));
+    drawQr('over-qr-code', url, t('scanToJoinNext'));
+  }
+
+  // The home screen has no room yet: its code opens the game itself, ready to create or join.
+  function renderSetupQr() {
+    drawQr('setup-qr-code', location.origin + basePath(), t('scanToOpen'));
   }
 
   function showLobby() {
@@ -335,10 +390,6 @@
     return location.pathname.replace(/[^/]*$/, '');
   }
 
-  function shareLink(roomCode) {
-    return `${location.origin}${basePath()}${roomCode.toLowerCase()}`;
-  }
-
   function resetToSetup() {
     history.replaceState(null, '', basePath());
     state.linkRoom = false;
@@ -346,6 +397,9 @@
     state.playerId = null;
     state.hostId = null;
     state.lobbyPlayers = [];
+    state.started = false;
+    state.roomCode = '';
+    qrRoom = '';
     renderSlots();
     $('room-view').style.display = 'none';
     $('setup-view').style.display = 'block';
@@ -356,7 +410,7 @@
   // gets stuck) replaces the attempt in progress.
   function setConnecting(connecting) {
     if (connecting) showError('');
-    $('connecting-hint').textContent = 'Connecting...';
+    $('connecting-hint').textContent = t('connecting');
     $('connecting-hint').style.display = connecting ? 'block' : 'none';
   }
 
@@ -377,7 +431,7 @@
   });
   $('join-btn').addEventListener('click', () => {
     const code = $('room-input').value.trim().toUpperCase();
-    if (!/^[A-Z]{4}$/.test(code)) return showError('Enter a 4-letter room code.');
+    if (!/^[A-Z]{4}$/.test(code)) return showError(t('enterCode'));
     setConnecting(true);
     socket.emit('joinRoom', code, handleJoinResponse);
   });
@@ -407,18 +461,20 @@
   socket.on('lobbyUpdate', applyLobby);
   socket.on('disconnect', (reason) => {
     resetToSetup();
-    showError(reason || 'Disconnected.');
+    showError(reason || t('disconnected'));
   });
   // Progress through connection steps, so a stuck step is visible instead of a bare "Connecting...".
   socket.on('status', (text) => {
-    if ($('connecting-hint').style.display === 'block') $('connecting-hint').textContent = text;
-    if ($('reconnect-hint').style.display === 'block') $('reconnect-hint').textContent = text;
+    state.lastStatusText = text;
+    const shown = msg(text);
+    if ($('connecting-hint').style.display === 'block') $('connecting-hint').textContent = shown;
+    if ($('reconnect-hint').style.display === 'block') $('reconnect-hint').textContent = shown;
   });
   socket.on('reconnecting', (message) => {
     showLobby();
     $('start-btn').style.display = 'none';
     showError('');
-    $('reconnect-hint').textContent = message;
+    $('reconnect-hint').textContent = message === 'hostLeft' || message === 'hostLost' ? t(message) : msg(message);
     $('reconnect-hint').style.display = 'block';
   });
   socket.on('rejoined', (res) => {
@@ -434,8 +490,8 @@
       input.select();
       document.execCommand('copy');
     }
-    $('copy-btn').textContent = 'Copied!';
-    setTimeout(() => { $('copy-btn').textContent = 'Copy'; }, 1500);
+    $('copy-btn').textContent = t('copied');
+    setTimeout(() => { $('copy-btn').textContent = t('copy'); }, 1500);
   });
 
 
@@ -530,6 +586,7 @@
 
   // One panel per spawn corner; a player's panel is chosen by their player number.
   function updateScoreboard(players) {
+    state.scorePlayers = players;
     document.querySelectorAll('.score-tag[data-slot]').forEach((tag) => {
       const p = players.find((pl) => pl.number === Number(tag.dataset.slot));
       tag.classList.toggle('empty', !p);
@@ -541,7 +598,7 @@
       }
       tag.querySelector('.tag-name').textContent = playerLabel(p);
       tag.querySelector('.tag-score').textContent = p.score;
-      tag.querySelector('.tag-lives').textContent = p.status === 'out' ? 'OUT' : '♥'.repeat(Math.max(0, p.lives));
+      tag.querySelector('.tag-lives').textContent = p.status === 'out' ? t('out') : '♥'.repeat(Math.max(0, p.lives));
     });
   }
 
@@ -614,8 +671,9 @@
 
   socket.on('gameOver', ({ standings, reason }) => {
     state.playing = false;
+    state.lastOverReason = reason;
     if (state.away) return;
-    $('game-over-title').textContent = reason === 'cleared' ? 'MAZE CLEARED!' : 'GAME OVER';
+    $('game-over-title').textContent = reason === 'cleared' ? t('mazeCleared') : t('gameOver');
     renderPlayerList($('standings'), standings, (p) => `${p.score}`);
     $('game-over').style.display = 'block';
     playSound('end');
@@ -627,6 +685,193 @@
     if (!dir) return;
     e.preventDefault();
     if (!e.repeat) socket.emit('input', dir);
+  });
+
+  // ---------- Camera calls: video + audio over WebRTC between the players ----------
+  // net.js hands every player the room's PeerJS object (the 'peer' event). Each pair of players
+  // holds one MediaConnection — the one with the smaller id dials — carrying the camera stream, so
+  // mates see and hear each other during the race. The TURN relay in config.js covers networks
+  // that block direct peer connections. Off by default: nothing is captured until the button is on.
+
+  let camStream = null;
+  let callPeer = null;
+  const calls = new Map(); // player id -> { call, video, started }
+
+  socket.on('peer', ({ peer: p }) => {
+    // A new PeerJS object (joined, or re-joined after a handover): start the calls afresh.
+    closeAllCalls();
+    callPeer = p;
+    p.on('call', (call) => {
+      const old = calls.get(call.peer);
+      if (old) closeCall(old);
+      // Answer even with the camera off: we still see them; they see a dark room until we switch on.
+      call.answer(camStream || undefined);
+      trackCall(call);
+    });
+    syncCalls();
+  });
+
+  function trackCall(call) {
+    const entry = { call, video: null, started: performance.now() };
+    calls.set(call.peer, entry);
+    call.on('stream', (stream) => {
+      if (calls.get(call.peer) !== entry) return;
+      if (entry.video) return;
+      const mate = state.lobbyPlayers.find((pl) => pl.id === call.peer);
+      const tile = document.createElement('div');
+      tile.className = 'vtile';
+      const video = document.createElement('video');
+      video.autoplay = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+      const name = document.createElement('span');
+      name.className = 'vtile-name';
+      name.textContent = mate ? mate.name : '';
+      const mute = document.createElement('button');
+      mute.type = 'button';
+      mute.className = 'vtile-mute';
+      mute.setAttribute('aria-pressed', 'false');
+      mute.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9Zm11 -1a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+      const setMuted = (m) => {
+        video.muted = m;
+        mute.setAttribute('aria-pressed', String(m));
+        mute.setAttribute('aria-label', t(m ? 'unmute' : 'mute'));
+        mute.title = t(m ? 'unmute' : 'mute');
+      };
+      setMuted(false);
+      mute.addEventListener('click', () => setMuted(!video.muted));
+      tile.append(video, name, mute);
+      $('video-tiles').append(tile);
+      entry.video = video;
+      video.play().catch(() => {});
+    });
+    const done = () => { if (calls.get(call.peer) === entry) { calls.delete(call.peer); closeCall(entry); } };
+    call.on('close', done);
+    call.on('error', done);
+  }
+
+  function closeCall(entry) {
+    try { entry.call.close(); } catch { /* already closed */ }
+    const tile = entry.video && entry.video.parentElement;
+    if (tile) tile.remove();
+  }
+
+  function closeAllCalls() {
+    calls.forEach((entry) => closeCall(entry));
+    calls.clear();
+  }
+
+  // Each pair of players has one call; the one with the smaller id makes it, and only while our
+  // camera is on (we'd have something to send). Everyone still answers every incoming call.
+  function syncCalls() {
+    const me = socket.id;
+    if (!callPeer || !me) return;
+    const ids = new Set(state.lobbyPlayers.map((p) => p.id));
+    calls.forEach((entry, id) => {
+      // Gone from the room, or connected for a while with no picture: hang up and retry below.
+      const stale = !entry.video && performance.now() - entry.started > 15000;
+      if (!ids.has(id) || stale) {
+        calls.delete(id);
+        closeCall(entry);
+      }
+    });
+    if (!camStream) return;
+    state.lobbyPlayers.forEach((p) => {
+      if (p.id === me || calls.has(p.id) || me > p.id) return;
+      trackCall(callPeer.call(p.id, camStream));
+    });
+  }
+  setInterval(syncCalls, 5000);
+
+  function showToast(text) {
+    let toast = $('toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'toast';
+      document.body.append(toast);
+    }
+    toast.textContent = text;
+    toast.classList.add('show');
+    clearTimeout(showToast.timer);
+    showToast.timer = setTimeout(() => toast.classList.remove('show'), 3500);
+  }
+
+  async function setCamera(on) {
+    if (on) {
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+          audio: { echoCancellation: true, noiseSuppression: true },
+        });
+      } catch (err) {
+        console.warn('Camera unavailable', err);
+        showToast(t('camError'));
+        return;
+      }
+      state.camOn = true;
+    } else {
+      if (camStream) camStream.getTracks().forEach((track) => track.stop());
+      camStream = null;
+      state.camOn = false;
+      closeAllCalls();
+    }
+    $('game-cam').classList.toggle('cam-on', state.camOn);
+    refreshChrome();
+    if (state.camOn) syncCalls();
+  }
+
+  $('game-cam').addEventListener('click', () => setCamera(!state.camOn));
+
+  // ---------- QR code over the maze ----------
+
+  function setQrOpen(open) {
+    $('game-qr-pop').hidden = !open;
+    refreshChrome();
+    if (open) $('close-game-qr').focus();
+  }
+
+  $('game-qr').addEventListener('click', () => setQrOpen($('game-qr-pop').hidden));
+  $('close-game-qr').addEventListener('click', () => setQrOpen(false));
+  $('game-qr-backdrop').addEventListener('click', () => setQrOpen(false));
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') setQrOpen(false); });
+
+  // ---------- Language ----------
+
+  // Buttons whose labels depend on state (camera on/off, QR open/closed): applyToDom would reset
+  // them to their static titles, so re-apply the stateful ones after every language switch.
+  function refreshChrome() {
+    const camTitle = t(state.camOn ? 'camOn' : 'camOff');
+    const cam = $('game-cam');
+    cam.setAttribute('aria-label', camTitle);
+    cam.setAttribute('title', camTitle);
+    const open = !$('game-qr-pop').hidden;
+    const qrTitle = t(open ? 'qrHide' : 'qrShow');
+    const qr = $('game-qr');
+    qr.setAttribute('aria-label', qrTitle);
+    qr.setAttribute('title', qrTitle);
+    qr.setAttribute('aria-expanded', String(open));
+  }
+
+  function onLanguageChange() {
+    I18n.applyToDom(document);
+    renderSlots();
+    updateScoreboard(state.scorePlayers);
+    renderStartButton();
+    renderSetupQr();
+    qrRoom = '';
+    renderInviteQr();
+    $('connecting-hint').textContent = state.lastStatusText ? msg(state.lastStatusText) : t('connecting');
+    if (state.lastErrorRaw) showError(state.lastErrorRaw);
+    $('game-over-title').textContent = state.lastOverReason === 'cleared' ? t('mazeCleared') : t('gameOver');
+    refreshChrome();
+  }
+
+  $('lang-vi').addEventListener('click', () => I18n.setLang('vi'));
+  $('lang-en').addEventListener('click', () => I18n.setLang('en'));
+  I18n.on((lang) => {
+    $('lang-vi').classList.toggle('active', lang === 'vi');
+    $('lang-en').classList.toggle('active', lang === 'en');
+    onLanguageChange();
   });
 
   function drawDots(now) {
@@ -851,20 +1096,26 @@
     const house = state.maze.houses[0];
     const cx = canvas.width / 2;
     const cy = house ? (house.door.y + 3.5) * TILE : canvas.height / 2;
+    const label = t('ready');
     ctx.save();
     ctx.font = '24px "Geist Pixel", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const w = ctx.measureText('Ready?').width + 24;
+    const w = ctx.measureText(label).width + 24;
     ctx.fillStyle = '#000';
     ctx.fillRect(cx - w / 2, cy - 16, w, 32);
     ctx.fillStyle = '#ffff00';
-    ctx.fillText('Ready?', cx, cy + 1);
+    ctx.fillText(label, cx, cy + 1);
     ctx.restore();
   }
 
   buildSlots();
   renderSlots();
+  I18n.applyToDom(document);
+  $('lang-vi').classList.toggle('active', I18n.lang === 'vi');
+  $('lang-en').classList.toggle('active', I18n.lang === 'en');
+  refreshChrome();
+  renderSetupQr();
   enterRoomFromUrl();
   requestAnimationFrame(animateSlots);
   loadAssets();

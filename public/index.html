@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Pacmates</title>
-  <link rel="icon" href="assets/image/pacman_icon.png">
+  <title>Game9KPacMates</title>
+  <link rel="icon" href="assets/image/pacmates-logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist+Pixel&display=swap" rel="stylesheet">
@@ -32,10 +32,25 @@
       line-height: 1.8;
     }
     header { text-align: center; margin-bottom: 20px; }
+    /* The brand line above the wordmark: the game is Game9K PacMates. */
+    .brand-tag { display: block; color: #ffe600; font-size: 14px; letter-spacing: 8px; margin-bottom: 2px; }
     #logo { display: block; width: 100%; max-width: 440px; height: auto; margin: 0 auto; }
     .subtitle { color: #fff; margin-top: 4px; }
     /* Hide the logo while playing so the maze sits at the top of the screen. */
     body.in-game header { display: none; }
+
+    /* Language toggle: pinned to the corner so it's on every screen, lobby and game alike. */
+    #lang-toggle {
+      position: fixed; top: 10px; right: 10px; z-index: 60;
+      display: flex; border: 1px solid #2a2a55; border-radius: 999px;
+      overflow: hidden; background: #0d0d1f;
+    }
+    #lang-toggle button {
+      background: transparent; color: #888; border: none; font-family: inherit;
+      font-size: 10px; padding: 6px 10px; cursor: pointer; letter-spacing: 1px;
+    }
+    #lang-toggle button.active { background: #ffe600; color: #000; }
+    #lang-toggle button:focus-visible { outline: 2px solid #ffe600; outline-offset: -2px; }
 
     .card {
       background: #0d0d1f; border: 2px solid #2121de; border-radius: 12px;
@@ -73,6 +88,14 @@
     #lobby-card.link-room .room-details,
     #lobby-card.link-room #setup-view { display: none; }
     #lobby-card:not(.link-room) .link-only { display: none; }
+    /* QR invite blocks: one on the home screen, one in the lobby, one per race (see below). */
+    .invite { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 14px auto 0; }
+    .qr-frame { width: 150px; padding: 6px; background: #fff; border-radius: 10px; line-height: 0; }
+    .qr-frame svg { display: block; width: 100%; height: auto; }
+    .qr-label { color: #888; font-size: 12px; margin: 0; }
+    .qr-link { color: #00d2ff; font-size: 12px; word-break: break-all; }
+    .qr-link:hover { color: #fff; }
+    .in-progress { color: #39ff14; font-size: 12px; margin-top: 6px; }
     .player-list { list-style: none; text-align: left; margin: 15px 0; }
     .player-item {
       padding: 8px 12px; margin: 6px 0; border-radius: 4px;
@@ -97,7 +120,7 @@
     /* Score panels sit at the corner matching each player's spawn: P1 TL, P2 TR, P3 BL, P4 BR. */
     .hud { display: flex; justify-content: space-between; width: 100%; }
     .hud.top { margin-bottom: 6px; align-items: center; }
-    /* Player 2's score, then home at the far right. */
+    /* Player 2's score, then the camera, QR and home buttons at the far right. */
     .hud-right { display: flex; align-items: center; gap: 10px; }
     .game-home {
       width: 30px; height: 30px; padding: 5px; border-radius: 6px; cursor: pointer;
@@ -106,6 +129,9 @@
     .game-home:hover { border-color: #ffe600; }
     .game-home:focus-visible { outline: 2px solid #ffe600; outline-offset: 2px; }
     .game-home svg { width: 100%; height: 100%; display: block; }
+    /* Camera on: the button glows green so everyone knows their picture is live. */
+    .game-home.cam-on { border-color: #39ff14; color: #39ff14; }
+    .game-home[aria-expanded="true"] { border-color: #ffe600; }
     .hud.bottom { margin-top: 6px; }
     .score-tag {
       padding: 4px 10px; border-radius: 6px; background: #0d0d1f; border: 2px solid currentColor;
@@ -121,6 +147,58 @@
     /* The arena is wider than most game boards; shrink it to fit smaller screens. */
     #game-canvas { max-width: 100%; height: auto; }
 
+    /* Mates' cameras during the race: a stack of small tiles over the right of the maze. */
+    #video-tiles {
+      position: absolute; right: 6px; top: 40px; z-index: 20;
+      display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+    }
+    .vtile {
+      position: relative; width: 128px; height: 96px; background: #000;
+      border: 2px solid #2a2a55; border-radius: 8px; overflow: hidden; pointer-events: auto;
+    }
+    .vtile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .vtile .vtile-name {
+      position: absolute; left: 4px; top: 4px; font-size: 10px; color: #fff;
+      background: rgba(0, 0, 0, 0.65); padding: 1px 6px; border-radius: 4px; max-width: 90px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .vtile .vtile-mute {
+      position: absolute; right: 4px; bottom: 4px; width: 22px; height: 22px; padding: 4px;
+      background: rgba(0, 0, 0, 0.65); color: #fff; border: 1px solid #2a2a55;
+      border-radius: 6px; cursor: pointer; line-height: 0;
+    }
+    .vtile .vtile-mute svg { width: 100%; height: 100%; display: block; }
+    .vtile .vtile-mute[aria-pressed="true"] { color: #ff5555; border-color: #ff5555; }
+    @media (max-width: 700px) {
+      .vtile { width: 84px; height: 64px; }
+      .vtile .vtile-name { font-size: 9px; max-width: 56px; }
+    }
+
+    /* QR code over the maze: opens from the HUD button, closes on X, Escape or a click outside. */
+    #game-qr-pop { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; }
+    #game-qr-pop[hidden] { display: none; }
+    .qr-pop-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.65); }
+    .qr-pop-card {
+      position: relative; background: #0d0d1f; border: 2px solid #ffe600; border-radius: 12px;
+      padding: 18px 22px; text-align: center; max-width: 90%;
+    }
+    .qr-pop-frame { width: 190px; padding: 6px; margin: 10px auto 0; background: #fff; border-radius: 10px; line-height: 0; }
+    .qr-pop-frame svg { display: block; width: 100%; height: auto; }
+    .modal-x {
+      position: absolute; top: 6px; right: 8px; background: none; border: none;
+      color: #888; font-size: 20px; font-family: inherit; cursor: pointer; line-height: 1;
+    }
+    .modal-x:hover { color: #ffe600; }
+    @media (max-height: 560px) { .qr-pop-frame { width: 132px; } .qr-link { display: none; } }
+
+    /* Small transient notice (camera permission refused, etc.): above everything, never blocks. */
+    #toast {
+      position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 80;
+      background: #0d0d1f; border: 2px solid #ff5555; color: #fff; padding: 8px 14px;
+      border-radius: 8px; font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .2s;
+    }
+    #toast.show { opacity: 1; }
+
     #game-over {
       display: none; position: absolute; inset: 40px 0 auto 0; margin: auto;
       width: 320px; background: rgba(0, 0, 0, 0.92);
@@ -135,37 +213,55 @@
   </style>
 </head>
 <body>
+  <div id="lang-toggle" role="group" aria-label="Language">
+    <button type="button" id="lang-vi" lang="vi">TIẾNG VIỆT</button>
+    <button type="button" id="lang-en" lang="en">ENGLISH</button>
+  </div>
+
   <header>
-    <h1><img id="logo" src="assets/image/pacmates-logo.png" alt="Pacmates" width="1024" height="259"></h1>
-    <p class="subtitle">Online multiplayer for up to 4 mates</p>
+    <span class="brand-tag">GAME9K</span>
+    <h1><img id="logo" src="assets/image/pacmates-logo.png" alt="Game9KPacMates" width="1024" height="259"></h1>
+    <p class="subtitle" data-i18n="tagline">Online multiplayer for up to 4 mates</p>
   </header>
 
   <div id="lobby-card" class="card">
     <div class="slots" id="slots"></div>
 
     <div id="setup-view">
-      <button class="btn" id="create-btn">Create Room</button>
-      <div class="or">- OR -</div>
-      <input type="text" id="room-input" maxlength="4" placeholder="CODE" autocomplete="off">
-      <button class="btn secondary" id="join-btn">Join Room</button>
+      <button class="btn" id="create-btn" data-i18n="createRoom">Create Room</button>
+      <div class="or" data-i18n="or">- OR -</div>
+      <input type="text" id="room-input" maxlength="4" placeholder="CODE" autocomplete="off" data-i18n-placeholder="codePlaceholder">
+      <button class="btn secondary" id="join-btn" data-i18n="joinRoom">Join Room</button>
+      <!-- Scan on a phone to open the game there and create or join a room. -->
+      <div class="invite">
+        <div class="qr-frame" id="setup-qr-code"></div>
+        <p class="qr-label" data-i18n="scanToOpen">Scan to open Game9KPacMates</p>
+      </div>
     </div>
     <p class="hint" id="connecting-hint" style="display:none;">Connecting...</p>
 
     <div id="room-view" style="display:none;">
       <button class="btn" id="start-btn">Start Game</button>
-      <button class="btn outline link-only" id="home-btn">Create or join a new room</button>
+      <p class="hint in-progress" id="in-progress-hint" style="display:none;" data-i18n="inProgressHint"></p>
+      <button class="btn outline link-only" id="home-btn" data-i18n="createOrJoin">Create or join a new room</button>
       <p class="hint" id="reconnect-hint" style="display:none;"></p>
       <!-- Room code details are hidden for link rooms like /pacmates/mate -->
       <div class="room-details">
-        <div class="room-label">Room Code</div>
+        <div class="room-label" data-i18n="roomCode">Room Code</div>
         <div class="room-display" id="room-code-txt">----</div>
         <div class="share">
-          <input type="text" id="share-link" readonly aria-label="Invite link">
-          <button class="btn secondary" id="copy-btn">Copy</button>
+          <input type="text" id="share-link" readonly aria-label="Invite link" data-i18n-aria="inviteLink">
+          <button class="btn secondary" id="copy-btn" data-i18n="copy">Copy</button>
         </div>
-        <p class="hint share-hint">Send this link to your mates. They join straight away, no code needed.</p>
-        <button class="btn ghost" id="leave-btn">Leave Room</button>
+        <p class="hint share-hint" data-i18n="shareHint">Send this link to your mates. They join straight away, no code needed.</p>
       </div>
+      <!-- The QR code works for code rooms and link rooms alike: scan it and you're in. -->
+      <div class="invite" id="lobby-invite">
+        <p class="qr-label" data-i18n="scanToJoin">Scan to join on your phone</p>
+        <div class="qr-frame" id="lobby-qr-code"></div>
+        <a class="qr-link" id="lobby-join-link" href="#" target="_blank" rel="noopener"></a>
+      </div>
+      <button class="btn ghost" id="leave-btn" data-i18n="leaveRoom">Leave Room</button>
     </div>
 
     <p class="error" id="error-msg" role="alert"></p>
@@ -176,21 +272,42 @@
       <div class="score-tag empty" data-slot="1"></div>
       <div class="hud-right">
         <div class="score-tag right empty" data-slot="2"></div>
-        <button type="button" class="game-home" id="game-home" aria-label="Back to the lobby" title="Back to the lobby"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h5v-6h3v6h5V9.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="game-home" id="game-cam" aria-label="Turn camera on" title="Turn camera on" data-i18n-aria="camOff" data-i18n-title="camOff"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm13 3 5-3v10l-5-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="game-home" id="game-qr" aria-expanded="false" aria-controls="game-qr-pop" aria-label="Show the QR code to scan on your phone" title="Show the QR code to scan on your phone" data-i18n-aria="qrShow" data-i18n-title="qrShow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4Zm10 0h6v6h-6ZM4 14h6v6H4Zm10 3h3v3h-3Zm3-3h3v3h-3Zm0 6h3v-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="game-home" id="game-home" aria-label="Back to the lobby" title="Back to the lobby" data-i18n-aria="backToLobby" data-i18n-title="backToLobby"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h5v-6h3v6h5V9.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
     </div>
     <canvas id="game-canvas" width="528" height="528"></canvas>
+    <!-- Mates' live cameras, stacked over the right of the maze while the camera button is on. -->
+    <div id="video-tiles"></div>
+
+    <!-- QR code over the maze so a phone can join the race that's already running. -->
+    <div id="game-qr-pop" hidden>
+      <div class="qr-pop-backdrop" id="game-qr-backdrop"></div>
+      <div class="qr-pop-card" role="dialog" aria-modal="true" aria-label="QR code for this race" data-i18n-aria="scanToJoinRace">
+        <button type="button" class="modal-x" id="close-game-qr" aria-label="Close" data-i18n-aria="close">&times;</button>
+        <p class="qr-label" data-i18n="scanToJoinRace">Scan to join this race</p>
+        <div class="qr-pop-frame" id="game-qr-code"></div>
+        <a class="qr-link" id="game-join-link" href="#" target="_blank" rel="noopener"></a>
+      </div>
+    </div>
+
     <div class="hud bottom">
       <div class="score-tag empty" data-slot="3"></div>
       <div class="score-tag right empty" data-slot="4"></div>
     </div>
-    <p class="hint">Arrow keys or WASD to move. Eat a power pellet to eat ghosts and other Pacmates!</p>
+    <p class="hint" data-i18n="controlsHint">Arrow keys or WASD to move. Eat a power pellet to eat ghosts and other Pacmates!</p>
 
     <div id="game-over" class="card">
       <h3 id="game-over-title">GAME OVER</h3>
       <ul class="player-list" id="standings"></ul>
-      <button class="btn" id="again-btn">Play Again</button>
-      <button class="btn ghost" id="exit-btn">Back to Lobby</button>
+      <!-- Scan to bring a mate in for the next race without re-typing the room. -->
+      <div class="invite">
+        <p class="qr-label" data-i18n="scanToJoinNext">Scan to join the next race</p>
+        <div class="qr-frame" id="over-qr-code"></div>
+      </div>
+      <button class="btn" id="again-btn" data-i18n="playAgain">Play Again</button>
+      <button class="btn ghost" id="exit-btn" data-i18n="backToLobby">Back to Lobby</button>
     </div>
   </div>
 
@@ -199,6 +316,9 @@
   <script src="maze.js?v=__BUILD__"></script>
   <script src="engine.js?v=__BUILD__"></script>
   <script src="net.js?v=__BUILD__"></script>
+  <script src="qrcode.js?v=__BUILD__"></script>
+  <script src="invite.js?v=__BUILD__"></script>
+  <script src="i18n.js?v=__BUILD__"></script>
   <script src="client.js?v=__BUILD__"></script>
 </body>
 </html>
